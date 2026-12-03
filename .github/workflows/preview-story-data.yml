@@ -86,6 +86,11 @@ jobs:
               f.write('\n/*\n  X-Robots-Tag: noindex\n')
 
           cn = root / 'zh_CN'
+          # The frontend consumes only these fields; the full table exceeds 25 MiB.
+          stage_path = cn / 'gamedata/excel/stage_table.json'
+          stages = json.loads(stage_path.read_bytes())
+          stage_path.write_text(json.dumps({key: stages[key] for key in ('storylines', 'storylineStorySets')},
+                                           ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
           catalogue = json.loads((cn / 'gamedata/excel/story_review_table.json').read_bytes())
           for story in ['level_act56side_01_beg', 'level_act56side_02_beg']:
               path = f'activities/act56side/{story}'
