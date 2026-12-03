@@ -30,6 +30,20 @@ class StoryValidationTests(unittest.TestCase):
             self.assertEqual([(item['path'], item['reason']) for item in errors],
                              [('skipped', 'missing converted story'), ('missing', 'missing raw story')])
 
+    def test_rogue_extra_uses_lowercase_artifact_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw, output = root / 'raw', root / 'output'
+            name = 'obt/roguelike/ro1/example'
+            (raw / name).parent.mkdir(parents=True)
+            (raw / f'{name}.txt').write_text('story', encoding='utf-8')
+            write_json(output / f'{name}.json', {'lang': 'zh_CN', 'storyName': 'Example',
+                                                  'storyList': [{'prop': 'name', 'attributes': {}}]})
+            counts, errors = inspect_stories('zh_CN', {}, {'entry': {'contentPath': 'Obt/Roguelike/RO1/example'}},
+                                              raw, output, {})
+            self.assertEqual(errors, [])
+            self.assertEqual(counts['readable'], 1)
+
     def test_seed_json_is_deterministic_and_unicode_safe(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / 'data' / 'file.json'

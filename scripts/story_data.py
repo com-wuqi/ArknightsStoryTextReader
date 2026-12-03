@@ -33,6 +33,21 @@ def git(path, *args):
 def converter_workspace(converter, raw, work):
     for name in ('jsonconvert.py', 'func.py'):
         shutil.copy2(converter / name, work / name)
+    # The archived Rogue 1 index uses `Obt/Roguelike/RO1/...` while the
+    # checked-out files use lowercase. Adapt only ExtraStory path lookup;
+    # this also gives its exported paths the same canonical URL on Windows/Linux.
+    helpers = work / 'func.py'
+    source = helpers.read_text(encoding='utf-8')
+    original = '        self.storyName = extrainfo[\'desc\']\n'
+    replacement = original + '''        extrainfo = dict(extrainfo)
+        for key, prefix in (('contentPath', ''), ('breifPath', '[uc]')):
+            value = extrainfo.get(key)
+            if value and (self.root_dir / f'gamedata/story/{prefix}{value.lower()}.txt').is_file():
+                extrainfo[key] = value.lower()
+'''
+    if source.count(original) != 1:
+        raise ValueError('Pinned converter ExtraStory compatibility patch no longer matches')
+    helpers.write_text(source.replace(original, replacement), encoding='utf-8')
     raw_link = work / 'ArknightsGameData'
     if os.name == 'nt':
         # Directory junctions do not require Windows symlink privileges.
@@ -67,6 +82,10 @@ def inspect_stories(server, catalog, extras, raw_story, published_story, excepti
             counts['unavailable'].append({'kind': kind, 'path': None, 'reason': 'empty upstream path'})
             continue
         path = story_path(name)
+        if kind == 'extras':
+            canonical = path.as_posix().lower()
+            if (raw_story / f'{canonical}.txt').is_file():
+                path = PurePosixPath(canonical)
         src = raw_story / f'{path}.txt'
         dst = published_story / f'{path}.json'
         if not src.is_file() and name in exceptions:
