@@ -1,0 +1,132 @@
+name: Preview regenerated CN story data
+
+on:
+  push:
+    branches: [ci/story-data-preview]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cn-story-data-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check out validated converter
+        uses: actions/checkout@v6
+        with:
+          repository: 050644zf/ASTR-Script
+          ref: fa226e79cbd140d472a63da2c8de11b7c1051396
+          path: converter
+          persist-credentials: false
+
+      - name: Check out validated raw data snapshot
+        uses: actions/checkout@v6
+        with:
+          repository: ArknightsAssets/ArknightsGamedata
+          ref: 355fef0592b6e2ff48eb8022a695e12fd91eaab1
+          path: converter/ArknightsGameData
+          persist-credentials: false
+
+      - name: Check out validated JSON baseline
+        uses: actions/checkout@v6
+        with:
+          repository: 050644zf/ArknightsStoryJson
+          ref: d7891be748b3689a24e547a3c744f1bf481af3be
+          path: converter/ArknightsStoryJson
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Generate story data
+        working-directory: converter
+        run: python jsonconvert.py --offline --all -q
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Build preview frontend
+        working-directory: reader
+        env:
+          VITE_BASE: /
+          VITE_STORY_DATA_PREVIEW: '1'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Bundle CN data and check Pages limits
+        run: |
+          python - <<'PY'
+          import json
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          dist = Path('reader/dist')
+          root = dist / 'data'
+          raw = Path('converter/ArknightsGameData')
+          shutil.copytree('converter/ArknightsStoryJson/zh_CN', root / 'zh_CN')
+          sha, timestamp = subprocess.check_output(
+              ['git', '-C', str(raw), 'show', '-s', '--format=%H %ct'], text=True
+          ).split()
+          (root / 'log.json').write_text(json.dumps(dict(rawCommit=sha, latestCommitTime=int(timestamp))))
+          with (dist / '_headers').open('a', encoding='utf-8') as f:
+              f.write('\n/*\n  X-Robots-Tag: noindex\n')
+
+          cn = root / 'zh_CN'
+          catalogue = json.loads((cn / 'gamedata/excel/story_review_table.json').read_bytes())
+          for story in ['level_act56side_01_beg', 'level_act56side_02_beg']:
+              path = f'activities/act56side/{story}'
+              assert any(entry['storyTxt'] == path for entry in catalogue['act56side']['infoUnlockDatas']), path
+              body = json.loads((cn / f'gamedata/story/{path}.json').read_bytes())
+              assert body['storyList'], path
+
+          files = [file for file in dist.rglob('*') if file.is_file()]
+          oversized = [str(file.relative_to(dist)) for file in files if file.stat().st_size > 25 * 1024**2]
+          print(f'Preview has {len(files)} files.')
+          if len(files) > 20_000 or oversized:
+              raise SystemExit(f'Pages limit exceeded: {len(files)} files, oversized: {oversized}')
+          PY
+
+      - name: Confirm target branch is not production
+        env:
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          set -euo pipefail
+          test -n "$CF_PROJECT"
+          project=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/pages/projects/$CF_PROJECT")
+          production=$(jq -er '.result.production_branch | select(type == "string" and length > 0)' <<< "$project")
+          if [[ "$production" == 'story-data-preview' ]]; then
+            echo 'Refusing to deploy preview to the production branch.' >&2
+            exit 1
+          fi
+
+      - name: Deploy Pages preview
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy reader/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=story-data-preview
+
+      - name: Show preview link
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          printf 'Preview: %s\n' "$PREVIEW_URL" | tee -a "$GITHUB_STEP_SUMMARY"

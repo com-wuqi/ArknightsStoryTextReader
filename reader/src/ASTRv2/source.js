@@ -37,6 +37,18 @@ export default {
     }
   },
   async getData(server, path) {
+    if (import.meta.env.VITE_STORY_DATA_PREVIEW === '1') {
+      const localPath = server === 'zh_CN' && path.startsWith('/')
+        ? `${server}${path}`
+        : server === '' && path === 'log.json' ? 'log.json' : null;
+      if (localPath) {
+        const response = await fetch(`/data/${localPath}`);
+        if (!response.ok) {
+          throw new Error(`Preview data request failed (${response.status}): ${localPath}`);
+        }
+        return response;
+      }
+    }
     try{
       return await fetch(`${GAME_DATA_REPOS["m31ns"]}${server}${path}`);
     }
