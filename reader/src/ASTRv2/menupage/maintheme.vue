@@ -35,15 +35,10 @@
             >
               <template #cover>
                 <n-image
-                  :src="
-                    'https://r2.m31ns.top/img/icons/' +
-                    eid +
-                    '.png'
-                  "
+                  src="/images/event-icon-placeholder.svg"
                   class="mainicon"
                   style="height: 100px; width: 100px; margin: auto"
                   preview-disabled
-                  fallback-src="https://r2.m31ns.top/img/icons/404.png"
                 />
               </template>
               <n-text strong>{{ mdata[eid].name }}</n-text>

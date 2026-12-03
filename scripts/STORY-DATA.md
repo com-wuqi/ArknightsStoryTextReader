@@ -1,0 +1,15 @@
+# Independent story data
+
+The browser reads story data from `/data/<server>/…` and authorized story images from `/images/avg/…` on the same Pages deployment. Neither generation nor reading needs the former published JSON or its mirror. The old output directory name used during conversion is only a local compatibility shim for the pinned converter.
+
+The migration preview runs on pushes to `ci/story-source-migration`, publishes only the `story-source-migration` Pages branch, and checks that this is not the project's production branch. It resolves the raw data and image branches to immutable SHAs, skips an already deployed input set, validates all five servers and asset limits, and keeps the currently deployed snapshot if an update fails. Per-run reports are uploaded separately. No repository secrets are sent to the data or image origin. `data/manifest.json` identifies the published sources and `data/log.json` supports the reader's existing footer.
+
+- Raw data: `ArknightsAssets/ArknightsGamedata` (`master`).
+- Plot images: `ArknightsAssets/ArknightsAssets2` (`cn`). The workflow inventories matches but publishes no third-party PNGs by default. A reviewed allowlist at `scripts/story_image_rights.json`, tied to the exact image SHA, is required for public redistribution; do not assume the repository grants it. If the allowlist does not match a newer source revision, the run fails closed; review or remove it before publishing that revision.
+- Converter: pinned `050644zf/ASTR-Script`. Run it from an empty workspace; use only the documented local seeds. Bump the pin intentionally and rerun the preview.
+- Text exceptions: `story_data_exceptions.json` notes six `act13mini` entries per server absent from the current raw snapshot. They are surfaced as unavailable in the preview, not silently copied from the retired feed. These exceptions do **not** authorize a production regression. Remove exceptions when the files become available.
+- Search in this preview uses local titles/codes/synopses instead of the former external full-text search. Optional images use local placeholders; unrelated third-party UI assets (such as fonts) may still be external.
+
+Production is deliberately unchanged. Before a production cutover, resolve or explicitly accept known regressions, review redistribution, run the preview smoke tests, and record the current Pages production deployment. Promote the same validated snapshot logic; do not simply merge the removal of the old runtime URLs while still deploying a frontend-only build. Replace the existing production workflow as part of cutover; run the same checks for manual runs, default-branch pushes and a daily schedule. If Pages limits are reached, keep the existing deployment and consider owned object storage behind the same paths.
+
+For future application-code sync, merge changes from `050644zf/ArknightsStoryTextReader` into a temporary branch, keep the fork-specific generators and workflows separate, verify that retired origins are not reintroduced, and review a preview before merging to production.

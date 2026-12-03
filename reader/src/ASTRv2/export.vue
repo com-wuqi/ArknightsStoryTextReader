@@ -111,7 +111,7 @@ import {
   ClearAllOutlined,
   FileDownloadOutlined,
 } from "@vicons/material";
-import source from "./source";
+import source, { getExportImageUrl } from "./source";
 
 export default {
   data() {
@@ -161,33 +161,16 @@ export default {
           "Exported from Arknights Story Text Reader. https://050644zf.github.io/ArknightsStoryTextReader/",
       };
       this.logs += "Workbook Created.\n";
-      //this.exportStories().then(xlsx.writeFile(this.exportFile, 'export.xlsx',{type: 'file'}));
-      //this.logs += 'Export Finished.<br/>';
-      /*{
-                this.logs += 'Exporting Story: '+story.storyCode + ' ' + story.avgTag + ' ' + story.storyName + '<br/>';
-                var storyData = null;
-                $.getJSON('https://raw.githubusercontent.com/050644zf/ArknightsStoryJson/main/'+story.server+'/gamedata/story/'+story.path+'.json').done(s => {
-                    storyData = s;
-                    var storyList = this.reader(storyData);
-                    var sheet = xlsx.utils.aoa_to_sheet(storyList);
-                    await this.book_append_sheet(this.exportFile, sheet, story.path.split('/')[2]);
-                    if(story == this.exportList.length - 1){
-                        xlsx.writeFile(this.exportFile, 'export.xlsx',{type: 'file'});
-                        this.logs += 'Export Process Finished.<br/>';
-                        }
-                    });
-
-            }*/
-      await new Promise((resolve) => {
-        this.exportStories().then(resolve);
-      }).then(() => {
-        xlsx.writeFile(this.exportFile, this.filename + ".xlsx", {
-          type: "file",
-        });
-        this.processing = false;
+      try {
+        await this.exportStories();
+        xlsx.writeFile(this.exportFile, this.filename + ".xlsx", { type: "file" });
         this.percentage = 100;
         this.logs += "Export Process Finished.\n";
-      });
+      } catch (error) {
+        this.logs += `Export failed: ${error.message}\n`;
+      } finally {
+        this.processing = false;
+      }
     },
     async exportStories() {
       for (const story of this.exportList) {
@@ -206,9 +189,8 @@ export default {
         " " +
         story.storyName +
         "\n";
-      let storyData = await source.getData(story.server, "/gamedata/story/" + story.path + ".json");
-      storyData = await storyData.json();
-      let storyList = this.reader(storyData);
+      const storyData = await source.getData(story.server, "/gamedata/story/" + story.path + ".json");
+      const storyList = await this.reader(storyData);
       let sheet = xlsx.utils.aoa_to_sheet(storyList);
       sheet["!cols"] = [];
       sheet["!cols"][0] = { hidden: true, wch: 15 };
@@ -227,7 +209,7 @@ export default {
       const len = path.split("/").length;
       return path.split("/")[len - 1];
     },
-    reader(storyJson) {
+    async reader(storyJson) {
       var storyList = [];
       for (var lidx in storyJson["storyList"]) {
         var line = storyJson["storyList"][lidx];
@@ -279,22 +261,10 @@ export default {
         if (prop == "stickerclear") {
           storyList.push([""]);
         }
-        if (Object.keys(attrs).indexOf("image") != -1) {
-          prop = prop.toLowerCase();
-          if (prop == "backgroundtween") {
-            prop == "background";
-          } else if (prop == "showitem") {
-            prop == "item";
-          }
-          storyList.push([
-            index,
-            "--" + prop + "--",
-            "https://raw.githubusercontent.com/Aceship/Arknight-Images/main/avg/" +
-              prop +
-              "s/" +
-              attrs.image +
-              ".png",
-          ]);
+        if (attrs && Object.prototype.hasOwnProperty.call(attrs, "image")) {
+          const url = await getExportImageUrl(prop, attrs.image);
+          const label = prop === "backgroundtween" ? "background" : prop === "showitem" ? "item" : prop;
+          storyList.push([index, `--${label}--`, url]);
         }
       }
       return storyList;

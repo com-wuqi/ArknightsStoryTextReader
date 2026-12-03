@@ -26,7 +26,7 @@
           </n-space>
           <n-divider vertical />
           <n-space>
-            <n-button strong secondary type="primary" @click="exportAll">
+            <n-button strong secondary type="primary" :disabled="!hasAvailableStories" @click="exportAll">
               <template #icon>
                 <n-icon>
                   <ExportIcon />
@@ -103,16 +103,16 @@
           <n-list-item
             v-for="(story, sidx) in mdata[eventid]['infoUnlockDatas']"
             :key="sidx"
+            :class="{ 'story-unavailable': story.unavailable }"
+            :aria-disabled="story.unavailable || undefined"
           >
             <n-space
               vertical
-              @click="
-                $router.push({
-                  path: '/' + $route.params.server + '/content',
-                  query: { f: story['storyTxt'] },
-                })
-              "
-              role="link"
+              @click="!story.unavailable && $router.push({
+                path: '/' + $route.params.server + '/content',
+                query: { f: story.storyTxt },
+              })"
+              :role="story.unavailable ? undefined : 'link'"
             >
               <n-space item-style="display:flex;" align="end">
                 <n-h3 style="margin: 0px" prefix="bar">{{
@@ -128,7 +128,9 @@
               </n-collapse-transition>
             </n-space>
             <template #suffix>
+              <n-text v-if="story.unavailable" depth="3">暂无剧情文本 / Story text unavailable</n-text>
               <OpenInNew
+                v-else
                 :link="{
                   path: '/' + $route.params.server + '/content',
                   query: { f: story['storyTxt'] },
@@ -165,6 +167,11 @@ export default {
       showIntro: false,
       server: this.$route.params.server,
     };
+  },
+  computed: {
+    hasAvailableStories() {
+      return this.mdata[this.eventid]?.infoUnlockDatas?.some((story) => !story.unavailable);
+    },
   },
   metaInfo() {
     //using event name as title
@@ -213,6 +220,7 @@ export default {
       let server = this.server;
       let exportList = [];
       data.forEach((story) => {
+        if (story.unavailable) return;
         exportList.push({
           key: story.storyTxt,
           server: server,
@@ -245,6 +253,9 @@ export default {
   width: 100vw;
 }
 
+.eventpage .story-unavailable {
+  cursor: default;
+}
 .eventpage .content {
   width: 80vw;
   max-width: 1000px;

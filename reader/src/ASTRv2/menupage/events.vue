@@ -1,20 +1,5 @@
 <template>
   <n-flex class="events" justify="center">
-    <!-- <n-space vertical>
-            
-            <n-space  item-style="display: flex;" align="center" >
-                <n-card content-style="padding: 0px;" v-for="(edata, eidx) in eventList[eventype]" :key="eidx" size="large" class="episode" @click="$router.push('/'+$route.params.server+'/event/'+eid)">
-                    <template #cover>
-                        <img v-if="eventype != 'or'" :src="'https://raw.githubusercontent.com/050644zf/ArknightsStoryJson/main/img/banners/'+edata.id+'.png'"/>
-                        <img v-else :src="'https://raw.githubusercontent.com/Aceship/Arknight-Images/main/avatars/char_'+edata.cid+'_'+edata.cin+'.png'" style="height: 64px;"/>
-                    </template>
-                    <n-text style="padding:0px;margin:0px;font-size:24px;text-align: center;">{{edata.name}}</n-text>
-                    <n-text depth="3" v-if="eventype=='or'">#{{edata.set}}</n-text>
-                </n-card>
-                
-            </n-space>
-        </n-space> -->
-
     <n-list class="list" hoverable clickable>
       <template #header v-if="eventype != 'or'">
         <n-space item-style="display:flex;" align="center" justify="end">
@@ -48,12 +33,7 @@
             >
               <n-image
                 v-if="eventype != 'or'"
-                :src="
-                  'https://r2.m31ns.top/img/banners/' +
-                  edata.id +
-                  '.png'
-                "
-                fallback-src="https://r2.m31ns.top/img/banners/404.png"
+                src="/images/event-banner-placeholder.svg"
                 preview-disabled
               />
               <n-image
@@ -66,7 +46,7 @@
                   '.png'
                 "
                 style="height: 64px"
-                fallback-src="https://r2.m31ns.top/img/icons/404.png"
+                fallback-src="/images/event-icon-placeholder.svg"
                 preview-disabled
               />
               <n-flex vertical justify="space-around">

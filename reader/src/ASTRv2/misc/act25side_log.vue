@@ -54,6 +54,7 @@ export default {
       mdata: {},
       is_mdata_loaded: false,
       loadingbar: useLoadingBar(),
+      dialog: useDialog(),
       server: this.$route.params.server,
       log_entries: {},
       menu_options: [],
@@ -70,8 +71,7 @@ export default {
   methods: {
     async loadLogData() {
       try {
-        var mdata = {};
-          mdata = await source.getData(this.server, "/gamedata/excel/story_review_meta_table.json").then((res) => res.json());
+        const mdata = await source.getData(this.server, "/gamedata/excel/story_review_meta_table.json");
         this.mdata = mdata;
         this.log_entries =
           this.mdata.actArchiveData.components.act25side.story.stories;
@@ -91,7 +91,8 @@ export default {
         this.is_mdata_loaded = true;
         this.loadingbar.finish();
       } catch (e) {
-        console.log(e);
+        this.loadingbar.error();
+        this.dialog.error({ title: "Could not load event logs", content: e.message });
       }
     },
     renderIcon(icon) {

@@ -11,13 +11,13 @@
           item-style="display:flex;"
           justify="center"
         >
-          <n-spin size="large" style="padding: 5px" />
+          <n-spin v-if="!isError" size="large" style="padding: 5px" />
           <n-progress
             type="line"
             :percentage="loadingProgress"
             :indicator-placement="'inside'"
             :status="isDataLoaded ? 'success' : isError ? 'error' : 'info'"
-            :processing="!isDataLoaded"
+            :processing="!isDataLoaded && !isError"
             style="width: 500px"
           />
         </n-space>
@@ -88,61 +88,35 @@ export default {
       }
     );
   },
-  beforeUpdate() {
-    if (this.server != window.sessionStorage.getItem("server")) {
-      this.initServerData();
-    }
-  },
   components: {
     Header,
   },
   methods: {
-    async pushServer({ server }) {
-      const currentServer = this.server;
-      this.server = server;
-
-      await this.initServerData();
-
-      window.location.href = window.location.href.replace(
-        currentServer,
-        server
-      );
+    pushServer({ server }) {
+      const [, , ...rest] = this.$route.path.split("/");
+      this.$router.push({
+        path: `/${server}/${rest.join("/")}`,
+        query: this.$route.query,
+        hash: this.$route.hash,
+      });
     },
     async initServerData() {
       this.loadingbar.start();
       this.loadingProgress = 0;
+      this.isError = false;
       try {
         this.loadFont();
-        let menudata = await 
-          source.getData(this.server, "/gamedata/excel/story_review_table.json").then((res) => {
-          this.loadingProgress = 10;
-          return res.json();
-        });
-        let chardict = await source.getData(this.server, "/chardict.json")
-        .then((res) => {
-          this.loadingProgress = 20;
-          return res.json();
-        });
-        // let charinfo = await fetch(gamejson+this.server+'/charinfo.json').then(res => {this.loadingProgress = 25;return res.json()});
-        let infodata = await source.getData(this.server, "/storyinfo.json")
-        .then((res) => {
-          this.loadingProgress = 30;
-          return res.json();
-        });
-        let chapterdata = await 
-          source.getData( this.server, "/gamedata/excel/chapter_table.json").then((res) => {
-          this.loadingProgress = 40;
-          return res.json();
-        });
-        let wordCountData = await source.getData(this.server, "/wordcount.json")
-        .then((res) => {
-          this.loadingProgress = 50;
-          return res.json();
-        });
-        let stageData = await source.getData(this.server, "/gamedata/excel/stage_table.json").then((res) => {
-          this.loadingProgress = 60;
-          return res.json();
-        });
+        const loadData = async (path, progress) => {
+          const data = await source.getData(this.server, path);
+          this.loadingProgress = progress;
+          return data;
+        };
+        const menudata = await loadData("/gamedata/excel/story_review_table.json", 10);
+        const chardict = await loadData("/chardict.json", 20);
+        const infodata = await loadData("/storyinfo.json", 30);
+        let chapterdata = await loadData("/gamedata/excel/chapter_table.json", 40);
+        const wordCountData = await loadData("/wordcount.json", 50);
+        const stageData = await loadData("/gamedata/excel/stage_table.json", 60);
 
         let eventList = await this.getEventList(menudata, chardict);
         chapterdata = await this.getMainthemeData(chapterdata, eventList);
@@ -168,11 +142,10 @@ export default {
       } catch (e) {
         this.loadingbar.error();
         this.isError = true;
-        console.log(e);
+        console.error(e);
         this.dialog.warning({
-          title: "Fail to Load Event Data",
-          content:
-            "This maybe because of the server is not supported or the data is not available.If you are sure the server is supported, please summit a issue.",
+          title: `Could not load ${this.server} story data`,
+          content: e.message,
           positiveText: "Return to Home Page / 返回主页",
           negativeText: "Return to Last Page / 返回上一页",
           onPositiveClick: () => {

@@ -85,6 +85,7 @@ export default {
       showIntro: true,
       server: this.$route.params.server,
       loadingbar: useLoadingBar(),
+      dialog: useDialog(),
     };
   },
   metaInfo() {
@@ -120,13 +121,14 @@ export default {
   methods: {
     async loadExtraInfo() {
       try {
-        let mdata = await source.getData(this.server, "/extrastory.json").then((res) => res.json());
+        const mdata = await source.getData(this.server, "/extrastory.json");
         this.extraInfo = mdata.extra;
         this.isExtraInfoLoaded = true;
         console.log(this.extraInfo);
         this.loadingbar.finish();
       } catch (e) {
-        console.log(e);
+        this.loadingbar.error();
+        this.dialog.error({ title: "Could not load extra stories", content: e.message });
       }
     },
   },

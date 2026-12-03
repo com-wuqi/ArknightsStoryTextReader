@@ -82,20 +82,16 @@
                     <n-badge :color="badgeStyle[event.entryType].bgcolor" class="mainicon">
                     <n-image
                         v-if="event.entryType == 'MAINLINE'"
-                        :src="'https://r2.m31ns.top/img/icons/'+event.id+'.png'"
-                        
+                        src="/images/event-icon-placeholder.svg"
                         style="height: 100px; width: 100px;"
                         preview-disabled
-                        fallback-src="https://r2.m31ns.top/img/banners/404.png"
                         object-fit="cover"
                     />       
                     <n-image
                         v-else
-                        :src="'https://r2.m31ns.top/img/banners/'+event.id+'.png'"
-                        
+                        src="/images/event-banner-placeholder.svg"
                         style="height: 80px;"
                         preview-disabled
-                        fallback-src="https://r2.m31ns.top/img/banners/404.png"
                         object-fit="cover"
                     />
                       <template #value>

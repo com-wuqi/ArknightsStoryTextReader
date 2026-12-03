@@ -46,11 +46,11 @@ The python scripts for this repository have been move to [ASTR-Script](https://g
 
 [ASTR-Script](https://github.com/050644zf/ASTR-Script) : Python script to generate data, including convert raw txt into json, counting words/characters, summarize story introdution and so on.
 
-[Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) : Providing raw data, trigger of the Github Actions.
+[ArknightsAssets/ArknightsGamedata](https://github.com/ArknightsAssets/ArknightsGamedata): raw story text and game data.
 
-[ArknightsStoryJson](https://github.com/050644zf/ArknightsStoryJson) : Storing the result generated from [ASTR-Script](https://github.com/050644zf/ASTR-Script).
+[ArknightsAssets/ArknightsAssets2](https://github.com/ArknightsAssets/ArknightsAssets2): upstream index for plot backgrounds and CGs; only explicitly authorized images are published.
 
-[Aceship/Arknight-Images](https://github.com/Aceship/Arknight-Images) : Providing images.
+See [Independent story data](scripts/STORY-DATA.md) for the preview, data refresh, and future fork synchronization.
 
 ### Installation
 

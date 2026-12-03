@@ -1,5 +1,6 @@
 <template>
-  <n-spin v-if="!loaded" size="large" />
+  <n-alert v-if="loadError" type="error" title="Could not load operator information">{{ loadError }}</n-alert>
+  <n-spin v-else-if="!loaded" size="large" />
   <n-flex v-else class="or" justify="center" vertical align="center">
     <n-flex vertical justify="center" align="center">
       <n-flex align="center">
@@ -90,6 +91,7 @@ export default {
         : {},
       charinfo: {},
       loaded: false,
+      loadError: "",
       server: this.$route.params.server,
       currentLang: func.l,
       professions: func.professions,
@@ -152,15 +154,11 @@ export default {
   methods: {
     async loadCharInfo() {
       try {
-        let cdata = await source.getData(this.server,'/charinfo.json').then(
-          (res) => {
-            return res.json();
-          }
-        );
+        const cdata = await source.getData(this.server, '/charinfo.json');
         this.charinfo = cdata;
         this.loaded = true;
       } catch (e) {
-        console.log(e);
+        this.loadError = e.message;
       }
     },
     getEventWordCount(eventid) {

@@ -32,7 +32,7 @@
         </n-button>
       </n-space>
       <n-text>
-        最后更新 / Last Update (UTC) : {{ dateFormatter(latestUpdate) }}<br />
+        最后更新 / Last Update (UTC) : {{ latestUpdate ? dateFormatter(latestUpdate) : 'Unavailable' }}<br />
         当前状态 / Current Status: <br />
         <img
           src="https://github.com/050644zf/ArknightsStoryTextReader/actions/workflows/build.yml/badge.svg"
@@ -61,14 +61,11 @@ export default {
     Patreon,
   },
   created() {
-    // fetch(
-    //   "https://raw.githubusercontent.com/050644zf/ArknightsStoryJson/main/log.json"
-    // )
     source.getData("", "log.json")
-      .then((r) => r.json())
       .then((s) => {
-        this.latestUpdate = s["latestCommitTime"];
-      });
+        this.latestUpdate = s.latestCommitTime;
+      })
+      .catch((error) => console.warn("Update timestamp unavailable.", error));
   },
   methods: {
     dateFormatter(t) {

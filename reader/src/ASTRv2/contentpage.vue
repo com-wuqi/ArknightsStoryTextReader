@@ -6,6 +6,9 @@
   >
     <n-skeleton v-if="loading" class="breadcrumb"></n-skeleton>
 
+    <n-alert v-else-if="loadError" type="error" :title="$t('contentpage.dataLoadFail')">
+      {{ loadError }}
+    </n-alert>
     <n-space v-else>
       <!-- <n-affix
             :top="0"
@@ -83,7 +86,7 @@
             </n-button-group> -->
     </n-space>
 
-    <n-space veritical class="content" justify="center" warp="false">
+    <n-space v-if="!loadError" veritical class="content" justify="center" warp="false">
       <!-- <n-h4 prefix="bar" type="warning" v-if="!data.OPTIONTRACE && !loading">
                 {{$t('contentpage.optionTraceDisabled')}}
             </n-h4> -->
@@ -93,7 +96,7 @@
         <Paging
           :storyIdx="storyIdx"
           :storyOpts="storyOpts"
-          v-if="!loading"
+          v-if="storyOpts.length > 1"
         ></Paging>
         <div
           v-for="(line, lidx) in data.storyList"
@@ -160,7 +163,7 @@
         <Paging
           :storyIdx="storyIdx"
           :storyOpts="storyOpts"
-          v-if="!loading"
+          v-if="storyOpts.length > 1"
         ></Paging>
       </div>
     </n-space>
@@ -188,7 +191,7 @@ import {
   ChevronLeftOutlined,
   ChevronRightOutlined,
 } from "@vicons/material";
-import { useLoadingBar, useDialog, useMessage, messageDark } from "naive-ui";
+import { useLoadingBar, useMessage, messageDark } from "naive-ui";
 import { defineComponent, ref } from "vue";
 import source from "./source.js";
 
@@ -204,8 +207,8 @@ export default {
       fontsize: func.fontsize,
       margin: func.margin,
       loading: true,
+      loadError: "",
       loadingbar: useLoadingBar(),
-      dialog: useDialog(),
       message: useMessage(),
       mdata: window.sessionStorage.getItem("menudata")
         ? JSON.parse(window.sessionStorage.getItem("menudata"))
@@ -267,29 +270,15 @@ export default {
   },
   methods: {
     async getStoryData() {
+      this.loadError = "";
       this.loading = true;
-      // using await
       try {
-        // let res = await fetch(
-        //   "https://raw.githubusercontent.com/050644zf/ArknightsStoryJson/main/" +
-        //     this.server +
-        //     "/gamedata/story/" +
-        //     this.path +
-        //     ".json"
-        // );
-        let res = await source.getData(
-          this.server,
-          "/gamedata/story/" + this.path + ".json"
-        );
-        let s = await res.json();
+        const path = "/gamedata/story/" + this.path + ".json";
+        const s = await source.getData(this.server, path);
         let altserver = func.alt;
         if (altserver !== "none" && altserver !== this.server) {
           try {
-            let res2 = await source.getData(
-              altserver,
-              "/gamedata/story/" + this.path + ".json"
-            );
-            this.altserverdata = await res2.json();
+            this.altserverdata = await source.getData(altserver, path);
 
             // Build a map for alt server records by record id, only for text types to be merged.
             let altMap = new Map();
@@ -337,21 +326,19 @@ export default {
         this.loadingbar.finish();
         this.scrollToHash();
       } catch (e) {
+        this.loading = false;
         this.loadingbar.error();
-        console.log(e);
-        this.dialog.error({
-          title: this.$t("contentpage.dataLoadFail"),
-          content: this.$t("contentpage.dataLoadFailDesc"),
-        });
+        console.error(e);
+        this.loadError = `${this.$t("contentpage.dataLoadFailDesc")} ${e.message}`;
       }
     },
     getStoryOpts() {
       var opts = [];
       var sidx = 0;
       try {
-        this.storyCount = this.mdata[this.eventid]["infoUnlockDatas"].length;
-        console.log(this.storyCount);
-        for (var story of this.mdata[this.eventid]["infoUnlockDatas"]) {
+        const stories = this.mdata[this.eventid].infoUnlockDatas.filter((story) => !story.unavailable);
+        this.storyCount = stories.length;
+        for (const story of stories) {
           opts.push({
             value: story.storyTxt,
             label: story.storyCode

@@ -27,10 +27,7 @@
               })
               ">
             <template #cover>
-              <n-image :src="'https://r2.m31ns.top/img/banners/' +
-                latestEvents[0].id +
-                '.png'
-                " fallback-src="https://r2.m31ns.top/img/banners/404.png" preview-disabled />
+              <n-image src="/images/event-banner-placeholder.svg" preview-disabled />
             </template>
             <template #header-extra>
               <n-icon size="32">
@@ -157,9 +154,6 @@
     </n-text>
     <n-ul>
       <n-li>数据资源&更新自动化支持 / Data Source & Auto Update Support:
-        <n-text delete>
-        <n-a href="https://github.com/Kengxxiao/ArknightsGameData">Kengxxiao/ArknightsGameData</n-a>
-        </n-text>, 
         <n-a href="https://github.com/ArknightsAssets/ArknightsGamedata">ArknightsAssets/ArknightsGamedata</n-a>
       </n-li>
       <n-li>

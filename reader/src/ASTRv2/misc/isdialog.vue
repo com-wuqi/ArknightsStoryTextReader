@@ -10,6 +10,7 @@
       <template #icon><MsgIcon /></template>
       {{ $t('isrecords.loadDialog') }}
     </n-button>
+    <n-text v-if="loadError" type="error">{{ loadError }}</n-text>
   </n-space>
   <n-space vertical v-if="rec_loaded">
     <n-button strong secondary type="info" @click="show = !show">
@@ -53,7 +54,7 @@
             vertical
             v-else
           >
-            <n-text v-html="rec"></n-text>
+            <n-text style="white-space: pre-line">{{ rec }}</n-text>
           </n-space>
         </n-tab-pane>
       </n-tabs>
@@ -79,6 +80,7 @@ export default {
       currentLang: func.l,
       show: false,
       loading: false,
+      loadError: "",
       server: this.$route.params.server,
     };
   },
@@ -86,33 +88,24 @@ export default {
   methods: {
     async loadDialog() {
       this.loading = true;
-      // console.log(this.topic);
-      var chatData = this.adata[this.topic.id]["chat"]["chat"][this.chatid];
-      console.log(chatData);
-      var i = 1;
-      var chatItems = chatData.clientChatItemData;
-      if (!chatItems) {
-        chatItems = chatData.chatItemList;
-      }
-      for (var chatItem of chatItems) {
-        var res = await source.getData(this.server, "/gamedata/story/" +chatItem.chatStoryId.toLowerCase() + ".txt");
-        var text = await res.text();
-        if (text == "404: Not Found") {
-          console.log("Not Found");
-          break;
+      this.loadError = "";
+      try {
+        const chatData = this.adata[this.topic.id].chat.chat[this.chatid];
+        const chatItems = chatData.clientChatItemData ?? chatData.chatItemList;
+        const records = {};
+        for (const [index, chatItem] of chatItems.entries()) {
+          const path = `/gamedata/story/${chatItem.chatStoryId.toLowerCase()}.txt`;
+          const text = await source.getData(this.server, path);
+          records[`Record_${index + 1}`] = this.topic.id === "rogue_1" ? this.parseDialog(text) : text;
         }
-        if (this.topic.id == "rogue_1") {
-          this.records["Record_" + i] = this.parseDialog(text);
-        } else {
-          this.records["Record_" + i] = text.replaceAll("\n", "<br/><br/>");
-        }
-        i++;
+        this.records = records;
+        this.rec_loaded = true;
+        this.show = true;
+      } catch (error) {
+        this.loadError = error.message;
+      } finally {
+        this.loading = false;
       }
-      console.log(this.records);
-
-      this.rec_loaded = true;
-      this.show = true;
-      this.loading = false;
     },
     parseDialog(text) {
       var dialog = text.split("\n");

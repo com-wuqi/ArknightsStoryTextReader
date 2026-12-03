@@ -4,11 +4,9 @@
   <title>Redirecting...</title>
 </head>
 <body>
-  <script type="text/javascript">
-    window.onload = function() {
-        window.location.href = "/ArknightsStoryTextReader/"  + window.location.hash + window.location.search;
-    };
+  <script>
+    window.location.replace("/" + window.location.search + window.location.hash);
   </script>
-  <p>If you are not redirected automatically, click <a href="/ArknightsStoryTextReader/">here</a>.</p>
+  <p>If you are not redirected automatically, click <a href="/">here</a>.</p>
 </body>
 </html>

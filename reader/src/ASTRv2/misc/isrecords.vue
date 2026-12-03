@@ -73,6 +73,7 @@ export default {
       topics: [],
       idata_loaded: false,
       loadingbar: useLoadingBar(),
+      dialog: useDialog(),
       server: this.$route.params.server,
       currentLang: func.l,
     };
@@ -84,8 +85,7 @@ export default {
   methods: {
     async loadIsData() {
       try {
-        let idata = await 
-          source.getData( this.server, "/gamedata/excel/roguelike_topic_table.json").then((res) => res.json());
+        const idata = await source.getData(this.server, "/gamedata/excel/roguelike_topic_table.json");
         for (var topic in idata.topics) {
           this.topics.push({
             id: topic,
@@ -98,7 +98,8 @@ export default {
         this.idata_loaded = true;
         this.loadingbar.finish();
       } catch (e) {
-        console.log(e);
+        this.loadingbar.error();
+        this.dialog.error({ title: "Could not load Integrated Strategies records", content: e.message });
       }
     },
     getCharAvatar(char_code) {

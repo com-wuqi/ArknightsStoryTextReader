@@ -1,32 +1,31 @@
 <template>
-    <Header></Header>
+    <p v-if="loadError" role="alert">{{ loadError }}</p>
     <div class="ItemsList">
         <Item v-for="(iteminfo, itemcode, iidx) in rltable" :key="iidx" :itemInfo="iteminfo"></Item>
     </div>
 </template>
 
 <script>
-import $ from 'jquery'
-import header from '../ASTR/header.vue'
 import item from './item.vue'
-import func from '../ASTR/func'
+import func from '../ASTRv2/func.js'
+import source from '../ASTRv2/source.js'
 export default {
     data(){
         return{
             rltable: {},
-            server: func.server
+            server: func.server,
+            loadError: '',
         }
     },
-    created(){
-        if(this.server=='zh_CN'){
-            $.getJSON('https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/'+this.server+'/gamedata/excel/roguelike_topic_table.json').done(s => this.rltable = s['details']['rogue_1']['items'])
-        }
-        else{
-            $.getJSON('https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/'+this.server+'/gamedata/excel/roguelike_table.json').done(s => this.rltable = s['itemTable']['items'])
+    async created(){
+        try {
+            const data = await source.getData(this.server, '/gamedata/excel/roguelike_topic_table.json');
+            this.rltable = data.details.rogue_1.items;
+        } catch (error) {
+            this.loadError = `Could not load relics: ${error.message}`;
         }
     },
     components:{
-        Header: header,
         Item: item
     }
 }

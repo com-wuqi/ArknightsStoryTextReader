@@ -1,137 +1,166 @@
-name: Preview regenerated CN story data
+name: Preview independent story data
 
 on:
   push:
-    branches: [ci/story-data-preview]
+    branches: [ci/story-source-migration]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cn-story-data-preview
-  cancel-in-progress: true
+  group: independent-story-preview
+  cancel-in-progress: false
 
 jobs:
   preview:
+    if: github.ref == 'refs/heads/ci/story-source-migration'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CONVERTER_SHA: fa226e79cbd140d472a63da2c8de11b7c1051396
+      PREVIEW_BRANCH: story-source-migration
+      PREVIEW_URL: https://story-source-migration.astr-reader.pages.dev
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
           persist-credentials: false
 
-      - name: Check out validated converter
-        uses: actions/checkout@v6
-        with:
-          repository: 050644zf/ASTR-Script
-          ref: fa226e79cbd140d472a63da2c8de11b7c1051396
-          path: converter
-          persist-credentials: false
-
-      - name: Check out validated raw data snapshot
-        uses: actions/checkout@v6
-        with:
-          repository: ArknightsAssets/ArknightsGamedata
-          ref: 355fef0592b6e2ff48eb8022a695e12fd91eaab1
-          path: converter/ArknightsGameData
-          persist-credentials: false
-
-      - name: Check out validated JSON baseline
-        uses: actions/checkout@v6
-        with:
-          repository: 050644zf/ArknightsStoryJson
-          ref: d7891be748b3689a24e547a3c744f1bf481af3be
-          path: converter/ArknightsStoryJson
-          persist-credentials: false
-
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
-      - name: Generate story data
-        working-directory: converter
-        run: python jsonconvert.py --offline --all -q
+      - name: Resolve immutable input revisions
+        id: inputs
+        run: |
+          set -euo pipefail
+          raw=$(git ls-remote --exit-code https://github.com/ArknightsAssets/ArknightsGamedata.git refs/heads/master | cut -f1)
+          img=$(git ls-remote --exit-code https://github.com/ArknightsAssets/ArknightsAssets2.git refs/heads/cn | cut -f1)
+          [[ "$raw" =~ ^[0-9a-f]{40}$ && "$img" =~ ^[0-9a-f]{40}$ ]]
+          printf 'raw=%s\nimage=%s\n' "$raw" "$img" >> "$GITHUB_OUTPUT"
+          printf 'Raw: `%s` · Images: `%s` · Converter: `%s`\n' "$raw" "$img" "$CONVERTER_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check current preview before building
+        id: compare
+        env:
+          RAW_SHA: ${{ steps.inputs.outputs.raw }}
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          set -euo pipefail
+          mkdir reports
+          decision=$(python scripts/story_data_release.py --previous reports/previous.json compare \
+            --url "$PREVIEW_URL/data/manifest.json" --allow-missing \
+            --appCommit "$GITHUB_SHA" --rawCommit "$RAW_SHA" --imageCommit "$IMAGE_SHA" --converterCommit "$CONVERTER_SHA")
+          printf 'decision=%s\n' "$decision" >> "$GITHUB_OUTPUT"
+          if [[ "$decision" == skip ]]; then echo 'No changed inputs; keeping the current preview.' >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/checkout@v6
+        if: steps.compare.outputs.decision == 'run'
+        with:
+          repository: 050644zf/ASTR-Script
+          ref: ${{ env.CONVERTER_SHA }}
+          path: upstream-converter
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        if: steps.compare.outputs.decision == 'run'
+        with:
+          repository: ArknightsAssets/ArknightsGamedata
+          ref: ${{ steps.inputs.outputs.raw }}
+          path: upstream-raw
+          persist-credentials: false
 
       - uses: actions/setup-node@v6
+        if: steps.compare.outputs.decision == 'run'
         with:
           node-version: '22'
 
-      - name: Build preview frontend
+      - name: Run packaging unit tests
+        if: steps.compare.outputs.decision == 'run'
+        run: python -m unittest discover -s scripts -p 'test_story_data*.py'
+
+      - name: Build frontend
+        if: steps.compare.outputs.decision == 'run'
         working-directory: reader
         env:
           VITE_BASE: /
-          VITE_STORY_DATA_PREVIEW: '1'
-        run: |
-          npm ci
-          npm run build
+        run: npm ci && npm run build
 
-      - name: Bundle CN data and check Pages limits
+      - name: Generate and inspect fresh text snapshot
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
         run: |
-          python - <<'PY'
+          set -euo pipefail
+          python scripts/story_data.py --converter upstream-converter --raw upstream-raw \
+            --data-dir reader/dist/data --exceptions scripts/story_data_exceptions.json \
+            --report reports/text.json --image-sha "$IMAGE_SHA" --app-sha "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Index upstream plot images and bundle authorized files
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          set -euo pipefail
+          rights=()
+          if [[ -f scripts/story_image_rights.json ]]; then rights+=(--rights-allowlist scripts/story_image_rights.json); fi
+          python scripts/story_data_images.py --data-dir reader/dist/data --public-dir image-staging \
+            --image-sha "$IMAGE_SHA" --report reports/images.json "${rights[@]}"
+          cp -a image-staging/images/. reader/dist/images/
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json
-          import shutil
-          import subprocess
           from pathlib import Path
-
-          dist = Path('reader/dist')
-          root = dist / 'data'
-          raw = Path('converter/ArknightsGameData')
-          shutil.copytree('converter/ArknightsStoryJson/zh_CN', root / 'zh_CN')
-          sha, timestamp = subprocess.check_output(
-              ['git', '-C', str(raw), 'show', '-s', '--format=%H %ct'], text=True
-          ).split()
-          (root / 'log.json').write_text(json.dumps(dict(rawCommit=sha, latestCommitTime=int(timestamp))))
-          with (dist / '_headers').open('a', encoding='utf-8') as f:
-              f.write('\n/*\n  X-Robots-Tag: noindex\n')
-
-          cn = root / 'zh_CN'
-          # The frontend consumes only these fields; the full table exceeds 25 MiB.
-          stage_path = cn / 'gamedata/excel/stage_table.json'
-          stages = json.loads(stage_path.read_bytes())
-          stage_path.write_text(json.dumps({key: stages[key] for key in ('storylines', 'storylineStorySets')},
-                                           ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-          catalogue = json.loads((cn / 'gamedata/excel/story_review_table.json').read_bytes())
-          for story in ['level_act56side_01_beg', 'level_act56side_02_beg']:
-              path = f'activities/act56side/{story}'
-              assert any(entry['storyTxt'] == path for entry in catalogue['act56side']['infoUnlockDatas']), path
-              body = json.loads((cn / f'gamedata/story/{path}.json').read_bytes())
-              assert body['storyList'], path
-
-          files = [file for file in dist.rglob('*') if file.is_file()]
-          oversized = [str(file.relative_to(dist)) for file in files if file.stat().st_size > 25 * 1024**2]
-          print(f'Preview has {len(files)} files.')
-          if len(files) > 20_000 or oversized:
-              raise SystemExit(f'Pages limit exceeded: {len(files)} files, oversized: {oversized}')
+          manifest = Path('reader/dist/data/manifest.json')
+          snapshot = json.loads(manifest.read_text(encoding='utf-8'))
+          report = json.loads(Path('reports/images.json').read_text(encoding='utf-8'))
+          snapshot['plotImages'] = {
+              name: {**category['counts'], 'hosted': len(report['hosted'][name])}
+              for name, category in report['coverage'].items()
+          }
+          snapshot['plotImages']['unsafeReferences'] = len(report['unsafe_references'])
+          manifest.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+          print(f'Plot image coverage: `{snapshot["plotImages"]}`')
           PY
 
+      - name: Verify publish bundle
+        if: steps.compare.outputs.decision == 'run'
+        run: |
+          printf '\n/*\n  X-Robots-Tag: noindex\n' >> reader/dist/_headers
+          python scripts/story_data_release.py --previous reports/previous.json check --root reader/dist
+
+      - name: Retain validation reports
+        if: ${{ !cancelled() && steps.compare.outputs.decision == 'run' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-validation
+          path: reports/*.json
+          retention-days: 7
+
       - name: Confirm target branch is not production
+        if: steps.compare.outputs.decision == 'run'
         env:
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
         run: |
           set -euo pipefail
-          test -n "$CF_PROJECT"
-          project=$(curl --fail --silent --show-error \
+          [[ "$CF_PROJECT" == astr-reader ]]
+          project=$(curl --fail --silent --show-error --max-time 20 \
             -H "Authorization: Bearer $CF_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/pages/projects/$CF_PROJECT")
           production=$(jq -er '.result.production_branch | select(type == "string" and length > 0)' <<< "$project")
-          if [[ "$production" == 'story-data-preview' ]]; then
-            echo 'Refusing to deploy preview to the production branch.' >&2
-            exit 1
-          fi
+          [[ "$production" != "$PREVIEW_BRANCH" ]]
 
-      - name: Deploy Pages preview
+      - name: Deploy Pages preview only
         id: deploy
+        if: steps.compare.outputs.decision == 'run'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy reader/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=story-data-preview
+          command: pages deploy reader/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=${{ env.PREVIEW_BRANCH }}
 
-      - name: Show preview link
-        env:
-          PREVIEW_URL: ${{ steps.deploy.outputs.deployment-url }}
-        run: |
-          printf 'Preview: %s\n' "$PREVIEW_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Print preview link
+        if: steps.compare.outputs.decision == 'run'
+        run: printf '%s\n' "$PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"

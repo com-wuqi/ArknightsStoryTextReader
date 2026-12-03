@@ -1,103 +1,56 @@
 <template>
   <n-space vertical class="searchpage">
-    <n-space
-      item-style="display:flex;margin:10px;"
-      align="center"
-      justify="center"
-      style="flex-wrap: nowrap"
-    >
+    <n-text depth="3">
+      仅搜索标题、关卡编号和简介，不包含完整剧情。 / Searches story titles, codes, and synopses, not full dialogue.
+    </n-text>
+    <n-flex :wrap="false">
       <n-input
-        v-model:value="searchvalue"
-        type="text"
-        :loading="isSearching"
-        @keyup.enter="searchRequest"
-        default-value="keywords here..."
-      >
-      </n-input>
-      <n-button type="info" @click="searchRequest">
-        <n-icon size="24">
-          <SearchIcon />
-        </n-icon>
+        v-model:value="searchValue"
+        placeholder="关键词 / Keywords"
+        @keyup.enter="search"
+      />
+      <n-button type="info" @click="search">
+        <template #icon><n-icon><SearchIcon /></n-icon></template>
+        Search
       </n-button>
-    </n-space>
-    <n-collapse arrow-placement="right" :default-expanded-names="[0]">
-      <n-collapse-item
-        v-for="(event, eventid, eidx) in result"
-        :key="eidx"
-        :name="eidx"
-      >
-        <template #header>
-          <n-h2 prefix="bar" style="margin: 0px">{{ eventid }}</n-h2
-          >&nbsp;&nbsp;&nbsp;
-          <n-text depth="3">{{ event.length }} result(s)</n-text>
-        </template>
+    </n-flex>
+    <n-text v-if="submitted && !results.length" depth="3">无匹配结果 / No matching stories.</n-text>
+    <n-collapse :key="submitted" arrow-placement="right" :default-expanded-names="[results[0]?.id]">
+      <n-collapse-item v-for="event in results" :key="event.id" :name="event.id">
+        <template #header>{{ event.name }} ({{ event.stories.length }})</template>
         <n-list>
-          <n-list-item v-for="(story, sidx) in event" :key="sidx">
+          <n-list-item v-for="(story, index) in event.stories" :key="index">
             <n-thing>
               <template #header>
-                <n-text strong
-                  >{{ story.storyCode }} {{ story.storyName }} </n-text
-                >&nbsp;
-                <n-text depth="3">{{ story.avgTag }}</n-text>
+                {{ story.storyCode }} {{ story.storyName }} {{ story.avgTag }}
               </template>
               <template #header-extra>
-                <n-button
-                  secondary
-                  type="info"
-                  @click="loadStory(story.storyPath)"
-                >
-                  <n-icon size="24">
-                    <OpenIcon />
-                  </n-icon>
+                <n-text v-if="story.unavailable" depth="3">暂无剧情文本 / Story text unavailable</n-text>
+                <n-button v-else secondary type="info" @click="loadStory(story.storyTxt)">
+                  <template #icon><n-icon><OpenIcon /></n-icon></template>
+                  Read
                 </n-button>
               </template>
-              <template #description>
-                <n-blockquote
-                  class="textmatch"
-                  v-for="(match, midx) in story.text_matches"
-                  :key="midx"
-                  v-html="parseFrag(match['fragment'], match['matches'])"
-                ></n-blockquote>
-              </template>
+              <template #description>{{ story.synopsis }}</template>
             </n-thing>
           </n-list-item>
         </n-list>
       </n-collapse-item>
     </n-collapse>
-
-    <n-text v-if="!isSearched">
-      <n-h3 prefix="bar"> 关于搜索 / About Search: </n-h3>
-      ASTR提供基于Github API的搜索功能。由于Github API的限制，<n-text
-        type="warning"
-        >每个文件只能展示两条结果</n-text
-      ><br /><br />
-      ASTR provides search feature based on Github API. Due to the limitation of
-      Github API,
-      <n-text type="warning">each file can only show two results</n-text
-      ><br /><br />
-      <n-text depth="3" delete
-        >归根结底还是没钱搭服务器，只能靠嫖Github过日子。</n-text
-      >
-    </n-text>
   </n-space>
 </template>
 
 <script>
 import { SearchOutlined, OpenInNewOutlined } from "@vicons/material";
-import $ from "jquery";
+
 export default {
   data() {
     return {
-      searchvalue: "",
-      result: {},
-      server: this.$route.params.server,
-      resultNumber: 0,
-      isIncomplete: false,
-      isSearching: false,
-      isSearched: false,
-      eventList: window.sessionStorage.getItem("eventList")
-        ? JSON.parse(window.sessionStorage.getItem("eventList"))
-        : [],
+      searchValue: "",
+      submitted: "",
+      results: [],
+      events: Object.values(JSON.parse(window.sessionStorage.getItem("menudata") || "{}")),
+      synopsis: JSON.parse(window.sessionStorage.getItem("infodata") || "{}"),
     };
   },
   components: {
@@ -105,82 +58,27 @@ export default {
     OpenIcon: OpenInNewOutlined,
   },
   methods: {
-    searchRequest() {
-      this.isSearched = true;
-      this.isSearching = true;
-      this.result = {};
-      this.resultNumber = "Searching";
-      var requestURL =
-        "https://astr-search.azurewebsites.net/api/search?q=" +
-        this.searchvalue +
-        "&server=" +
-        this.server +
-        "/gamedata/story";
-      $.getJSON(requestURL)
-        .done((s) => {
-          this.result = {};
-          const ptre = /.+\/gamedata\/story\/(.+)\./;
-          this.resultNumber = s["total_count"];
-          this.isIncomplete = s["incomplete_results"];
-          var resultitem = [];
-          var resultlist = [];
-          var r;
-          for (r in s["items"]) {
-            console.log(s["items"][r]["path"]);
-            resultlist.push(s["items"][r]["path"].match(ptre)[1]);
-            resultitem.push(s["items"][r]["text_matches"]);
-          }
-          // console.log(resultitem);
-          var storytype, eventid, storyidx;
+    search() {
+      this.submitted = this.searchValue.trim().toLocaleLowerCase();
+      this.results = [];
+      if (!this.submitted) return;
 
-          for (storytype in this.eventList) {
-            var ctype = this.eventList[storytype];
-            for (eventid in ctype) {
-              var cevent = ctype[eventid];
-              var eventResult = [];
-              for (storyidx in cevent["infoUnlockDatas"]) {
-                var idx = resultlist.indexOf(
-                  cevent["infoUnlockDatas"][storyidx]["storyTxt"]
-                );
-
-                if (idx > -1) {
-                  resultlist.splice(idx, 1);
-                  eventResult.push({
-                    storyCode: cevent["infoUnlockDatas"][storyidx]["storyCode"],
-                    avgTag: cevent["infoUnlockDatas"][storyidx]["avgTag"],
-                    storyName: cevent["infoUnlockDatas"][storyidx]["storyName"],
-                    storyPath: cevent["infoUnlockDatas"][storyidx]["storyTxt"],
-                    text_matches: resultitem[idx],
-                  });
-                  resultitem.splice(idx, 1);
-                }
-              }
-              if (eventResult.length) {
-                this.result[cevent["name"]] = eventResult;
-              }
-            }
+      for (const event of this.events) {
+        const stories = [];
+        for (const story of event.infoUnlockDatas ?? []) {
+          if (!story.storyTxt) continue;
+          const synopsis = this.synopsis[story.storyTxt];
+          const fields = [story.storyName, story.storyCode, story.avgTag, synopsis];
+          if (fields.some((field) => typeof field === "string" && field.toLocaleLowerCase().includes(this.submitted))) {
+            stories.push({ ...story, synopsis });
           }
-        })
-        .then(() => {
-          this.isSearching = false;
-          console.log(this.result);
-        });
-    },
-    parseFrag(content) {
-      if (content) {
-        var keyword = this.searchvalue;
-        var re = new RegExp(keyword, "g");
-        content = content.replaceAll(
-          re,
-          '<span class="highlight">' + keyword + "</span>"
-        );
-        content = content.replaceAll("\\n", "<br/>");
+        }
+        if (stories.length) this.results.push({ id: event.id, name: event.name, stories });
       }
-      return content;
     },
     loadStory(storyTxt) {
       this.$router.push({
-        path: "/" + this.server + "/content",
+        path: `/${this.$route.params.server}/content`,
         query: { f: storyTxt },
       });
     },
@@ -190,26 +88,7 @@ export default {
 
 <style>
 .searchpage {
-  margin: 3% 15%;
-}
-
-.searchpage .n-input {
-  min-width: 500px;
-}
-
-.searchpage .highlight {
-  background-color: #ffff0036;
-}
-
-@media (max-width: 820px) {
-  .searchpage .n-input {
-    min-width: 300px;
-  }
-}
-
-@media (max-width: 500px) {
-  .searchpage .n-input {
-    min-width: 200px;
-  }
+  margin: 3% auto;
+  width: min(90%, 860px);
 }
 </style>

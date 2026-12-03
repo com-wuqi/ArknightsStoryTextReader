@@ -49,8 +49,9 @@ export default {
             var label = code + " " + story.storyName;
             if (label.toLowerCase().includes(this.value.toLowerCase())) {
               children.push({
-                label: label + " - " + story.avgTag,
+                label: label + " - " + story.avgTag + (story.unavailable ? " (Story text unavailable)" : ""),
                 value: `/${this.server}/content?f=${story.storyTxt}`,
+                disabled: !!story.unavailable,
               });
             }
           }

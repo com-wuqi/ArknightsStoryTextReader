@@ -10,20 +10,18 @@
         <n-flex align="center">
           <n-image
             v-if="edata.entryType == 'MAINLINE'"
-            :src="'https://r2.m31ns.top/img/icons/' + edata.id + '.png'"
+            src="/images/event-icon-placeholder.svg"
             class="mainicon"
             style="height: 100px; width: 100px"
             preview-disabled
-            fallback-src="https://r2.m31ns.top/img/icons/404.png"
             object-fit="cover"
           />
           <n-image
             v-else
-            :src="'https://r2.m31ns.top/img/banners/' + edata.id + '.png'"
+            src="/images/event-banner-placeholder.svg"
             class="mainicon"
             style="height: 80px"
             preview-disabled
-            fallback-src="https://r2.m31ns.top/img/banners/404.png"
             object-fit="cover"
           />
           <n-flex vertical>
@@ -84,7 +82,9 @@
             <n-list-item
               v-for="(story, sidx) in edata['infoUnlockDatas']"
               :key="sidx"
-              @click="warpToStory(story.storyTxt)"
+              :class="{ 'story-unavailable': story.unavailable }"
+              :aria-disabled="story.unavailable || undefined"
+              @click="!story.unavailable && warpToStory(story.storyTxt)"
             >
               <n-space vertical>
                 <n-space item-style="display:flex;" align="end">
@@ -100,7 +100,8 @@
                 </n-collapse-transition>
               </n-space>
               <template #suffix>
-                <n-icon size="32" color="#FFF">
+                <n-text v-if="story.unavailable" depth="3">暂无剧情文本 / Story text unavailable</n-text>
+                <n-icon v-else size="32" color="#FFF">
                   <ArrowForwardOutlined />
                 </n-icon>
               </template>
@@ -123,7 +124,6 @@ import {
   SortOutlined,
 } from "@vicons/material";
 import func from "../func.js";
-import source from "../source.js";
 
 export default {
   props: {
@@ -194,7 +194,10 @@ export default {
   transition: all 0.3s ease;
 }
 
-.eventcard .n-list-item:hover {
+.eventcard .story-unavailable {
+  cursor: default;
+}
+.eventcard .n-list-item:not(.story-unavailable):hover {
   background-color: rgba(255, 255, 255, 0.1)!important;
 }
 </style>

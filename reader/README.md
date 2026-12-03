@@ -8,7 +8,8 @@
 
 Powered by / 由以下项目支持:
 
-- Data Source / 数据源: [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)
+- Story data is served on the same origin from `/data/<server>/…`; update information is at `/data/log.json`.
+- Optional plot illustrations use lowercase PNG filenames under `/images/avg/images/` and `/images/avg/backgrounds/`; unavailable images show a local placeholder.
 - Image Source / 图片源: [Aceship/AN-EN-Tags](https://github.com/Aceship/AN-EN-Tags)
 - Icon / 图标: [google/material-design-icons](https://github.com/google/material-design-icons)
 - Vue.js

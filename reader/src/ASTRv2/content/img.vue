@@ -5,20 +5,23 @@
         images: imgtype == 'images' || bgMode == 'full',
         backgrounds: imgtype == 'backgrounds' && bgMode == 'stripe',
       }"
-      :src="getAvgUrl()"
+      :src="imageUrl"
+      :fallback-src="placeholder"
+      :preview-disabled="imageUrl === placeholder"
+      alt="Story illustration"
     />
   </div>
 </template>
 
 <script>
 import func from "../func";
-import source from "../source";
+import { IMAGE_PLACEHOLDER, resolveAvgUrl } from "../source";
 export default {
   data() {
     return {
-      line: this.inputline,
-      imgtype: this.background ? "backgrounds" : "images",
       bgMode: func.bgMode,
+      placeholder: IMAGE_PLACEHOLDER,
+      imageUrl: IMAGE_PLACEHOLDER,
     };
   },
   props: {
@@ -28,13 +31,22 @@ export default {
       default: false,
     },
   },
+  computed: {
+    imgtype() {
+      return this.background ? "backgrounds" : "images";
+    },
+  },
+  watch: {
+    inputline: { handler: "loadImage", immediate: true },
+    imgtype: "loadImage",
+  },
   methods: {
-    getAvgUrl() {
-      return source.getAvgUrl(
-        "fexli",
-        this.imgtype,
-        this.line.attributes.image
-      );
+    async loadImage() {
+      const line = this.inputline;
+      const imgtype = this.imgtype;
+      this.imageUrl = IMAGE_PLACEHOLDER;
+      const url = await resolveAvgUrl(imgtype, line?.attributes?.image);
+      if (line === this.inputline && imgtype === this.imgtype) this.imageUrl = url;
     },
   },
 };

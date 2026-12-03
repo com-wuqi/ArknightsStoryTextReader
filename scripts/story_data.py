@@ -1,0 +1,173 @@
+"""Generate and validate ASTR's static data contract from raw game data."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SERVERS = {'zh_CN': 'cn', 'en_US': 'en', 'ja_JP': 'jp', 'ko_KR': 'kr', 'zh_TW': 'tw'}
+CORE_TABLES = ('story_review_table', 'chapter_table', 'stage_table')
+FEATURE_TABLES = ('story_review_meta_table', 'roguelike_topic_table')
+OPTIONAL_TABLES = ('roguelike_table',)  # Standalone legacy relic viewer.
+INDICES = ('chardict', 'charinfo', 'storyinfo', 'wordcount', 'extrastory')
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+
+
+def git(path, *args):
+    return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
+
+
+def converter_workspace(converter, raw, work):
+    for name in ('jsonconvert.py', 'func.py'):
+        shutil.copy2(converter / name, work / name)
+    raw_link = work / 'ArknightsGameData'
+    if os.name == 'nt':
+        # Directory junctions do not require Windows symlink privileges.
+        subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(raw_link), str(raw)],
+                       check=True, stdout=subprocess.DEVNULL)
+    else:
+        raw_link.symlink_to(raw, target_is_directory=True)
+    seed = work / 'ArknightsStoryJson'
+    write_json(seed / 'log.json', {})
+    for server in SERVERS:
+        for index, initial in [('storyinfo', {}), ('wordcount', {}), ('extrastory', {'extra': []})]:
+            write_json(seed / server / f'{index}.json', initial)
+    return seed
+
+
+def story_path(value):
+    if not isinstance(value, str) or any(part in {'', '.', '..'} for part in value.split('/')) or '\\' in value:
+        raise ValueError(f'Invalid story path: {value!r}')
+    return PurePosixPath(value)
+
+
+def inspect_stories(server, catalog, extras, raw_story, published_story, exceptions):
+    counts = {'catalog': 0, 'extras': 0, 'readable': 0, 'unavailable': []}
+    missing = []
+    sources = [('catalog', item.get('storyTxt'))
+               for event in catalog.values() for item in event['infoUnlockDatas']]
+    sources.extend(('extras', item['contentPath']) for item in extras.values())
+    verified = set()
+    for kind, name in sources:
+        counts[kind] += 1
+        if not name:
+            counts['unavailable'].append({'kind': kind, 'path': None, 'reason': 'empty upstream path'})
+            continue
+        path = story_path(name)
+        src = raw_story / f'{path}.txt'
+        dst = published_story / f'{path}.json'
+        if not src.is_file() and name in exceptions:
+            counts['unavailable'].append({'kind': kind, 'path': name, 'reason': exceptions[name]})
+            continue
+        if not src.is_file() or not dst.is_file():
+            missing.append({'server': server, 'kind': kind, 'path': name,
+                            'reason': 'missing converted story' if src.is_file() else 'missing raw story'})
+            continue
+        if name not in verified:
+            data = read_json(dst)
+            if (data.get('lang') != server or not isinstance(data.get('storyName'), str)
+                    or not isinstance(data.get('storyList'), list) or not data['storyList']
+                    or not all(isinstance(line, dict) and isinstance(line.get('prop'), str)
+                               and isinstance(line.get('attributes'), dict) for line in data['storyList'])):
+                missing.append({'server': server, 'kind': kind, 'path': name, 'reason': 'invalid story schema'})
+                continue
+            verified.add(name)
+        counts['readable'] += 1
+    counts['readablePaths'] = sorted(verified)
+    return counts, missing
+
+
+def collect_server(server, raw, output, dest, exceptions):
+    excel = output / 'gamedata/excel'
+    if not dest.exists():
+        dest.mkdir(parents=True)
+    for index in INDICES:
+        target = output / f'{index}.json'
+        if not isinstance(read_json(target), dict):
+            raise ValueError(f'{server}/{index}.json is not an object')
+        shutil.copy2(target, dest / target.name)
+    table_dest = dest / 'gamedata/excel'
+    table_dest.mkdir(parents=True)
+    for table in (*CORE_TABLES, *FEATURE_TABLES):
+        source = excel / f'{table}.json'
+        value = read_json(source)
+        if not isinstance(value, dict) or not value:
+            raise ValueError(f'{server}/{table} is not a nonempty object')
+        if table == 'stage_table':
+            value = {key: value[key] for key in ('storylines', 'storylineStorySets')}
+        if table == 'story_review_table':
+            for event in value.values():
+                for entry in event['infoUnlockDatas']:
+                    name = entry.get('storyTxt')
+                    if not name or (name in exceptions and not
+                                    (raw / 'gamedata/story' / f'{story_path(name)}.txt').is_file()):
+                        entry['unavailable'] = True
+        write_json(table_dest / source.name, value)
+    for table in OPTIONAL_TABLES:
+        source = excel / f'{table}.json'
+        if source.is_file():
+            write_json(table_dest / source.name, read_json(source))
+    story = output / 'gamedata/story'
+    shutil.copytree(story, dest / 'gamedata/story')
+    catalog = read_json(excel / 'story_review_table.json')
+    meta = read_json(excel / 'story_review_meta_table.json')
+    extras = meta.get('actArchiveResData', {}).get('avgs', {})
+    return inspect_stories(server, catalog, extras, raw / 'gamedata/story', story, exceptions)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ('converter', 'raw', 'data-dir', 'report', 'exceptions'):
+        parser.add_argument(f'--{option}', type=Path, required=option != 'exceptions')
+    parser.add_argument('--image-sha', required=True)
+    parser.add_argument('--app-sha', required=True)
+    args = parser.parse_args()
+    if args.data_dir.exists():
+        parser.error('--data-dir must not exist; refuses to reuse a previous snapshot')
+    raw, converter = args.raw.resolve(), args.converter.resolve()
+    exceptions = read_json(args.exceptions) if args.exceptions else {}
+    if set(exceptions) - set(SERVERS) or any(not isinstance(value, dict) or
+            any(not isinstance(reason, str) or not reason.strip() for reason in value.values())
+            for value in exceptions.values()):
+        parser.error('exceptions must map known servers to story paths with nonempty reasons')
+    raw_sha, converter_sha = git(raw, 'rev-parse', 'HEAD'), git(converter, 'rev-parse', 'HEAD')
+    timestamp = int(git(raw, 'show', '-s', '--format=%ct'))
+    manifest = {
+        'schemaVersion': 1, 'appCommit': args.app_sha, 'rawCommit': raw_sha,
+        'converterCommit': converter_sha, 'imageCommit': args.image_sha,
+        'generatedAt': datetime.now(timezone.utc).isoformat(), 'servers': {},
+    }
+    issues = []
+    with tempfile.TemporaryDirectory(prefix='astr-convert-') as tmp:
+        work = Path(tmp)
+        seed = converter_workspace(converter, raw, work)
+        subprocess.run([sys.executable, 'jsonconvert.py', '--offline', '--all', '-q'], cwd=work, check=True)
+        for server, raw_server in SERVERS.items():
+            counts, missing = collect_server(server, raw / raw_server, seed / server,
+                                             args.data_dir / server, exceptions.get(server, {}))
+            manifest['servers'][server] = counts
+            issues.extend(missing)
+            print(f'{server}: {counts["readable"]}/{counts["catalog"] + counts["extras"]} readable; '
+                  f'{len(counts["unavailable"])} expected unavailable, {len(missing)} errors')
+    write_json(args.report, {**manifest, 'errors': issues})
+    if issues:
+        parser.exit(1, f'{len(issues)} unresolved story errors; see {args.report}\n')
+    write_json(args.data_dir / 'manifest.json', manifest)
+    write_json(args.data_dir / 'log.json', {'latestCommitTime': timestamp, 'rawCommit': raw_sha})
+
+
+if __name__ == '__main__':
+    main()
