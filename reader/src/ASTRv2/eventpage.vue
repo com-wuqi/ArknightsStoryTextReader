@@ -128,7 +128,7 @@
               </n-collapse-transition>
             </n-space>
             <template #suffix>
-              <n-text v-if="story.unavailable" depth="3">暂无剧情文本 / Story text unavailable</n-text>
+              <n-text v-if="story.unavailable" depth="3">待开放 / Not yet available</n-text>
               <OpenInNew
                 v-else
                 :link="{

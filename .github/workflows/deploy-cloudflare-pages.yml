@@ -1,36 +1,36 @@
-name: Deploy to Cloudflare Pages
+name: Deploy independent story data to Cloudflare Pages
 
 on:
   push:
     branches: [master]
+  schedule:
+    - cron: '23 2 * * *'
   workflow_dispatch:
+    inputs:
+      first_cutover:
+        description: First release only — allow bootstrapping from the validated preview
+        type: boolean
+        default: false
+      rollback_deployment_id:
+        description: Current production deployment ID, required for first cutover
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
+concurrency:
+  group: independent-story-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-
-      - name: Build
-        working-directory: reader
-        env:
-          VITE_BASE: /
-        run: |
-          npm ci
-          npm run build
-
-      - name: Deploy
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy reader/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=${{ github.ref_name }}
+    if: github.repository == 'com-wuqi/ArknightsStoryTextReader' && github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/story-snapshot.yml
+    with:
+      target: production
+      first_cutover: ${{ github.event_name == 'workflow_dispatch' && inputs.first_cutover }}
+      rollback_deployment_id: ${{ inputs.rollback_deployment_id || '' }}
+    secrets:
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

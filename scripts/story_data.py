@@ -69,47 +69,65 @@ def story_path(value):
     return PurePosixPath(value)
 
 
-def inspect_stories(server, catalog, extras, raw_story, published_story, exceptions):
+def inspect_stories(server, catalog, extras, raw_story, published_story):
+    """Validate story content and annotate pending catalog entries for the reader."""
     counts = {'catalog': 0, 'extras': 0, 'readable': 0, 'unavailable': []}
-    missing = []
-    sources = [('catalog', item.get('storyTxt'))
+    errors = []
+    sources = [('catalog', item, item.get('storyTxt'))
                for event in catalog.values() for item in event['infoUnlockDatas']]
-    sources.extend(('extras', item['contentPath']) for item in extras.values())
+    sources.extend(('extras', item, item.get('contentPath')) for item in extras.values())
     verified = set()
-    for kind, name in sources:
+    readable_paths = set()
+    for kind, item, name in sources:
         counts[kind] += 1
-        if not name:
-            counts['unavailable'].append({'kind': kind, 'path': None, 'reason': 'empty upstream path'})
-            continue
-        path = story_path(name)
-        if kind == 'extras':
+        if kind == 'catalog':
+            item.pop('unavailable', None)
+        empty_path = name is None or name == ''
+        path = None if empty_path else story_path(name)
+        if path is not None and kind == 'extras':
             canonical = path.as_posix().lower()
             if (raw_story / f'{canonical}.txt').is_file():
                 path = PurePosixPath(canonical)
-        src = raw_story / f'{path}.txt'
+        has_raw = path is not None and (raw_story / f'{path}.txt').is_file()
+        if not has_raw:
+            can_enter = item.get('storyCanEnter')
+            reason = 'empty upstream path' if empty_path else 'missing raw story'
+            # bool is a subclass of int, but false is not the upstream numeric signal.
+            if type(can_enter) in (int, float) and can_enter == 0:
+                counts['unavailable'].append({'kind': kind, 'path': name or None,
+                                              'reason': f'{reason} (storyCanEnter=0)'})
+                if kind == 'catalog':
+                    item['unavailable'] = True
+            else:
+                errors.append({'server': server, 'kind': kind, 'path': name or None, 'reason': reason})
+            continue
         dst = published_story / f'{path}.json'
-        if not src.is_file() and name in exceptions:
-            counts['unavailable'].append({'kind': kind, 'path': name, 'reason': exceptions[name]})
+        error = {'server': server, 'kind': kind, 'path': name}
+        if not dst.is_file():
+            errors.append({**error, 'reason': 'missing converted story'})
             continue
-        if not src.is_file() or not dst.is_file():
-            missing.append({'server': server, 'kind': kind, 'path': name,
-                            'reason': 'missing converted story' if src.is_file() else 'missing raw story'})
-            continue
-        if name not in verified:
-            data = read_json(dst)
-            if (data.get('lang') != server or not isinstance(data.get('storyName'), str)
+        if path not in verified:
+            try:
+                data = read_json(dst)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                errors.append({**error, 'reason': 'invalid story JSON'})
+                continue
+            if (not isinstance(data, dict) or data.get('lang') != server
+                    or not isinstance(data.get('storyName'), str)
                     or not isinstance(data.get('storyList'), list) or not data['storyList']
                     or not all(isinstance(line, dict) and isinstance(line.get('prop'), str)
                                and isinstance(line.get('attributes'), dict) for line in data['storyList'])):
-                missing.append({'server': server, 'kind': kind, 'path': name, 'reason': 'invalid story schema'})
+                errors.append({**error, 'reason': 'invalid story schema'})
                 continue
-            verified.add(name)
+            verified.add(path)
         counts['readable'] += 1
-    counts['readablePaths'] = sorted(verified)
-    return counts, missing
+        # The release gate compares these identifiers with the deployed manifest.
+        readable_paths.add(name)
+    counts['readablePaths'] = sorted(readable_paths)
+    return counts, errors
 
 
-def collect_server(server, raw, output, dest, exceptions):
+def collect_server(server, raw, output, dest):
     excel = output / 'gamedata/excel'
     if not dest.exists():
         dest.mkdir(parents=True)
@@ -120,48 +138,39 @@ def collect_server(server, raw, output, dest, exceptions):
         shutil.copy2(target, dest / target.name)
     table_dest = dest / 'gamedata/excel'
     table_dest.mkdir(parents=True)
+    tables = {}
     for table in (*CORE_TABLES, *FEATURE_TABLES):
-        source = excel / f'{table}.json'
-        value = read_json(source)
+        value = read_json(excel / f'{table}.json')
         if not isinstance(value, dict) or not value:
             raise ValueError(f'{server}/{table} is not a nonempty object')
         if table == 'stage_table':
             value = {key: value[key] for key in ('storylines', 'storylineStorySets')}
-        if table == 'story_review_table':
-            for event in value.values():
-                for entry in event['infoUnlockDatas']:
-                    name = entry.get('storyTxt')
-                    if not name or (name in exceptions and not
-                                    (raw / 'gamedata/story' / f'{story_path(name)}.txt').is_file()):
-                        entry['unavailable'] = True
-        write_json(table_dest / source.name, value)
+        tables[table] = value
+
+    story = output / 'gamedata/story'
+    meta = tables['story_review_meta_table']
+    extras = meta.get('actArchiveResData', {}).get('avgs', {})
+    counts, errors = inspect_stories(server, tables['story_review_table'], extras, raw / 'gamedata/story', story)
+    for table, value in tables.items():
+        write_json(table_dest / f'{table}.json', value)
     for table in OPTIONAL_TABLES:
         source = excel / f'{table}.json'
         if source.is_file():
             write_json(table_dest / source.name, read_json(source))
-    story = output / 'gamedata/story'
     shutil.copytree(story, dest / 'gamedata/story')
-    catalog = read_json(excel / 'story_review_table.json')
-    meta = read_json(excel / 'story_review_meta_table.json')
-    extras = meta.get('actArchiveResData', {}).get('avgs', {})
-    return inspect_stories(server, catalog, extras, raw / 'gamedata/story', story, exceptions)
+    return counts, errors
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ('converter', 'raw', 'data-dir', 'report', 'exceptions'):
-        parser.add_argument(f'--{option}', type=Path, required=option != 'exceptions')
+    for option in ('converter', 'raw', 'data-dir', 'report'):
+        parser.add_argument(f'--{option}', type=Path, required=True)
     parser.add_argument('--image-sha', required=True)
     parser.add_argument('--app-sha', required=True)
     args = parser.parse_args()
     if args.data_dir.exists():
         parser.error('--data-dir must not exist; refuses to reuse a previous snapshot')
     raw, converter = args.raw.resolve(), args.converter.resolve()
-    exceptions = read_json(args.exceptions) if args.exceptions else {}
-    if set(exceptions) - set(SERVERS) or any(not isinstance(value, dict) or
-            any(not isinstance(reason, str) or not reason.strip() for reason in value.values())
-            for value in exceptions.values()):
-        parser.error('exceptions must map known servers to story paths with nonempty reasons')
     raw_sha, converter_sha = git(raw, 'rev-parse', 'HEAD'), git(converter, 'rev-parse', 'HEAD')
     timestamp = int(git(raw, 'show', '-s', '--format=%ct'))
     manifest = {
@@ -175,12 +184,11 @@ def main():
         seed = converter_workspace(converter, raw, work)
         subprocess.run([sys.executable, 'jsonconvert.py', '--offline', '--all', '-q'], cwd=work, check=True)
         for server, raw_server in SERVERS.items():
-            counts, missing = collect_server(server, raw / raw_server, seed / server,
-                                             args.data_dir / server, exceptions.get(server, {}))
+            counts, errors = collect_server(server, raw / raw_server, seed / server, args.data_dir / server)
             manifest['servers'][server] = counts
-            issues.extend(missing)
+            issues.extend(errors)
             print(f'{server}: {counts["readable"]}/{counts["catalog"] + counts["extras"]} readable; '
-                  f'{len(counts["unavailable"])} expected unavailable, {len(missing)} errors')
+                  f'{len(counts["unavailable"])} pending, {len(errors)} errors')
     write_json(args.report, {**manifest, 'errors': issues})
     if issues:
         parser.exit(1, f'{len(issues)} unresolved story errors; see {args.report}\n')

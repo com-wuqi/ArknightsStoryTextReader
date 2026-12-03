@@ -1,0 +1,251 @@
+name: Build and publish a story snapshot
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      first_cutover:
+        type: boolean
+        default: false
+      rollback_deployment_id:
+        type: string
+        default: ''
+    secrets:
+      CF_ACCOUNT:
+        required: true
+      CF_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CONVERTER_SHA: fa226e79cbd140d472a63da2c8de11b7c1051396
+      PREVIEW_BRANCH: story-source-migration
+      PREVIEW_URL: https://story-source-migration.astr-reader.pages.dev
+      PRODUCTION_URL: https://astr-reader.pages.dev
+      PRODUCTION_BRANCH: master
+    steps:
+      - name: Validate target and record rollback deployment
+        id: target
+        env:
+          TARGET: ${{ inputs.target }}
+          FIRST: ${{ inputs.first_cutover }}
+          ROLLBACK_ID: ${{ inputs.rollback_deployment_id }}
+          CF_ACCOUNT: ${{ secrets.CF_ACCOUNT }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
+          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == com-wuqi/ArknightsStoryTextReader && "$CF_PROJECT" == astr-reader ]]
+          case "$TARGET" in
+            production)
+              [[ "$GITHUB_REF" == "refs/heads/$PRODUCTION_BRANCH" ]]
+              branch=$PRODUCTION_BRANCH url=$PRODUCTION_URL
+              ;;
+            preview)
+              [[ "$GITHUB_REF" == refs/heads/ci/story-production-cutover ]]
+              branch=$PREVIEW_BRANCH url=$PREVIEW_URL
+              ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$FIRST" == true ]]; then
+            [[ "$TARGET" == production && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+            [[ "$ROLLBACK_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
+          else
+            [[ -z "$ROLLBACK_ID" ]]
+          fi
+          project=$(curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/pages/projects/$CF_PROJECT")
+          [[ $(jq -er '.result.production_branch' <<< "$project") == "$PRODUCTION_BRANCH" ]]
+          if [[ "$TARGET" == preview ]]; then [[ "$branch" != "$PRODUCTION_BRANCH" ]]; fi
+          current=$(jq -er '.result.canonical_deployment | select(.environment == "production" and .latest_stage.status == "success") | .id' <<< "$project")
+          canonical_url=$(jq -er '.result.canonical_deployment.url | select(type == "string" and startswith("https://"))' <<< "$project")
+          [[ "$current" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
+          if [[ "$FIRST" == true && "$ROLLBACK_ID" != "$current" ]]; then
+            echo 'The supplied rollback ID no longer matches the current production deployment.' >&2
+            exit 1
+          fi
+          printf 'branch=%s\nurl=%s\nrollback=%s\n' "$branch" "$url" "$current" >> "$GITHUB_OUTPUT"
+          printf 'Target: %s (%s)\n\nCurrent production deployment: `%s` (%s)\n' "$TARGET" "$url" "$current" "$canonical_url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Resolve immutable input revisions
+        id: inputs
+        run: |
+          set -euo pipefail
+          raw=$(git ls-remote --exit-code https://github.com/ArknightsAssets/ArknightsGamedata.git refs/heads/master | cut -f1)
+          img=$(git ls-remote --exit-code https://github.com/ArknightsAssets/ArknightsAssets2.git refs/heads/cn | cut -f1)
+          [[ "$raw" =~ ^[0-9a-f]{40}$ && "$img" =~ ^[0-9a-f]{40}$ ]]
+          printf 'raw=%s\nimage=%s\n' "$raw" "$img" >> "$GITHUB_OUTPUT"
+          printf '\nRaw: `%s` · Images: `%s` · Converter: `%s`\n' "$raw" "$img" "$CONVERTER_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare the published snapshot
+        id: compare
+        env:
+          TARGET: ${{ inputs.target }}
+          FIRST: ${{ inputs.first_cutover }}
+          BASE_URL: ${{ steps.target.outputs.url }}
+          RAW_SHA: ${{ steps.inputs.outputs.raw }}
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          set -euo pipefail
+          mkdir reports
+          bootstrap=()
+          if [[ "$TARGET" == preview ]]; then bootstrap+=(--allow-missing); fi
+          if [[ "$FIRST" == true ]]; then bootstrap+=(--bootstrap-baseline-url "$PREVIEW_URL/data/manifest.json"); fi
+          decision=$(python scripts/story_data_release.py --previous reports/previous.json compare \
+            --url "$BASE_URL/data/manifest.json" "${bootstrap[@]}" \
+            --appCommit "$GITHUB_SHA" --rawCommit "$RAW_SHA" --imageCommit "$IMAGE_SHA" --converterCommit "$CONVERTER_SHA")
+          printf 'decision=%s\n' "$decision" >> "$GITHUB_OUTPUT"
+          if [[ "$decision" == skip ]]; then echo 'No changed inputs; keeping the current deployment.' >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/checkout@v6
+        if: steps.compare.outputs.decision == 'run'
+        with:
+          repository: 050644zf/ASTR-Script
+          ref: ${{ env.CONVERTER_SHA }}
+          path: upstream-converter
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        if: steps.compare.outputs.decision == 'run'
+        with:
+          repository: ArknightsAssets/ArknightsGamedata
+          ref: ${{ steps.inputs.outputs.raw }}
+          path: upstream-raw
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        if: steps.compare.outputs.decision == 'run'
+        with:
+          node-version: '22'
+
+      - name: Run packaging unit tests
+        if: steps.compare.outputs.decision == 'run'
+        run: python -m unittest discover -s scripts -p 'test_story_data*.py'
+
+      - name: Build frontend
+        if: steps.compare.outputs.decision == 'run'
+        working-directory: reader
+        env:
+          VITE_BASE: /
+        run: npm ci && npm run build
+
+      - name: Generate and inspect fresh text snapshot
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          set -euo pipefail
+          python scripts/story_data.py --converter upstream-converter --raw upstream-raw \
+            --data-dir reader/dist/data --report reports/text.json \
+            --image-sha "$IMAGE_SHA" --app-sha "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Index plot images and bundle authorized files
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          set -euo pipefail
+          rights=()
+          if [[ -f scripts/story_image_rights.json ]]; then rights+=(--rights-allowlist scripts/story_image_rights.json); fi
+          python scripts/story_data_images.py --data-dir reader/dist/data --public-dir image-staging \
+            --image-sha "$IMAGE_SHA" --report reports/images.json "${rights[@]}"
+          cp -a image-staging/images/. reader/dist/images/
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          manifest = Path('reader/dist/data/manifest.json')
+          snapshot = json.loads(manifest.read_text(encoding='utf-8'))
+          report = json.loads(Path('reports/images.json').read_text(encoding='utf-8'))
+          snapshot['plotImages'] = {
+              name: {**category['counts'], 'hosted': len(report['hosted'][name])}
+              for name, category in report['coverage'].items()
+          }
+          snapshot['plotImages']['unsafeReferences'] = len(report['unsafe_references'])
+          manifest.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+          print(f'Plot image coverage: `{snapshot["plotImages"]}`')
+          PY
+
+      - name: Verify publish bundle
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          if [[ "$TARGET" == preview ]]; then printf '\n/*\n  X-Robots-Tag: noindex\n' >> reader/dist/_headers; fi
+          printf '\n/data/manifest.json\n  Cache-Control: no-store\n' >> reader/dist/_headers
+          python scripts/story_data_release.py --previous reports/previous.json check --root reader/dist --report reports/capacity.json
+
+      - name: Retain validation reports
+        if: ${{ !cancelled() && steps.compare.outputs.decision == 'run' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-validation
+          path: reports/*.json
+          retention-days: 7
+
+      - name: Reconfirm Pages routing and production deployment
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          TARGET: ${{ inputs.target }}
+          ROLLBACK: ${{ steps.target.outputs.rollback }}
+          CF_ACCOUNT: ${{ secrets.CF_ACCOUNT }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
+          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          set -euo pipefail
+          project=$(curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/pages/projects/$CF_PROJECT")
+          [[ $(jq -er '.result.production_branch' <<< "$project") == "$PRODUCTION_BRANCH" ]]
+          if [[ "$TARGET" == production ]]; then
+            [[ $(jq -er '.result.canonical_deployment.id' <<< "$project") == "$ROLLBACK" ]]
+            current=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$PRODUCTION_BRANCH" | cut -f1)
+            [[ "$current" == "$GITHUB_SHA" ]]
+          else
+            [[ "$PREVIEW_BRANCH" != "$PRODUCTION_BRANCH" ]]
+          fi
+
+      - name: Deploy Pages snapshot
+        id: deploy
+        if: steps.compare.outputs.decision == 'run'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CF_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT }}
+          command: pages deploy reader/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=${{ steps.target.outputs.branch }}
+
+      - name: Verify published manifest
+        if: steps.compare.outputs.decision == 'run'
+        env:
+          BASE_URL: ${{ steps.target.outputs.url }}
+          RAW_SHA: ${{ steps.inputs.outputs.raw }}
+          IMAGE_SHA: ${{ steps.inputs.outputs.image }}
+        run: |
+          for i in {1..8}; do
+            if manifest=$(curl --fail --silent --show-error --max-time 15 -H 'Cache-Control: no-cache' "$BASE_URL/data/manifest.json?run=$GITHUB_RUN_ID-$i") &&
+              jq -e --arg app "$GITHUB_SHA" --arg raw "$RAW_SHA" --arg images "$IMAGE_SHA" --arg converter "$CONVERTER_SHA" \
+                '.appCommit == $app and .rawCommit == $raw and .imageCommit == $images and .converterCommit == $converter and .bundle.fileCount > 0' <<< "$manifest" > /dev/null; then
+              printf '\nPublished: %s\n' "$BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'The new deployment manifest was not confirmed. Inspect this deployment before retrying.' >&2
+          exit 1

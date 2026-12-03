@@ -25,7 +25,7 @@
                 {{ story.storyCode }} {{ story.storyName }} {{ story.avgTag }}
               </template>
               <template #header-extra>
-                <n-text v-if="story.unavailable" depth="3">暂无剧情文本 / Story text unavailable</n-text>
+                <n-text v-if="story.unavailable" depth="3">待开放 / Not yet available</n-text>
                 <n-button v-else secondary type="info" @click="loadStory(story.storyTxt)">
                   <template #icon><n-icon><OpenIcon /></n-icon></template>
                   Read
