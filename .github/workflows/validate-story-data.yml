@@ -113,7 +113,7 @@ jobs:
               has_text = raw_file.is_file()
               story_json = read(json_file) if json_file.is_file() else None
               has_body = isinstance(story_json, dict) and bool(story_json.get('storyList'))
-              results.append(dict(event_id=key, story=story, title=current[key],
+              results.append(dict(event_id=key, story=story, title=current[key, story],
                                   new_to_catalog=(key, story) in new,
                                   raw_text_exists=has_text, generated_body_exists=has_body))
 
