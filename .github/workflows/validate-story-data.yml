@@ -1,0 +1,156 @@
+name: Validate story data (no deploy)
+
+on:
+  push:
+    branches: [ci/validate-story-data]
+    paths: [.github/workflows/validate-story-data.yml]
+  workflow_dispatch:
+    inputs:
+      server:
+        description: Server to compare and export
+        type: choice
+        default: zh_CN
+        options:
+          - zh_CN
+          - en_US
+          - ja_JP
+          - ko_KR
+          - zh_TW
+      event_id:
+        description: Optional internal event ID to check (blank = report all new entries)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out ASTR converter
+        uses: actions/checkout@v6
+        with:
+          repository: 050644zf/ASTR-Script
+          ref: fa226e79cbd140d472a63da2c8de11b7c1051396
+          path: converter
+          persist-credentials: false
+
+      - name: Check out current raw game data
+        uses: actions/checkout@v6
+        with:
+          repository: ArknightsAssets/ArknightsGamedata
+          ref: master
+          path: converter/ArknightsGameData
+          persist-credentials: false
+
+      - name: Check out published JSON as baseline
+        uses: actions/checkout@v6
+        with:
+          repository: 050644zf/ArknightsStoryJson
+          ref: main
+          path: converter/ArknightsStoryJson
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Save baseline and generate JSON
+        working-directory: converter
+        env:
+          SERVER: ${{ inputs.server || 'zh_CN' }}
+        run: |
+          cp "ArknightsStoryJson/$SERVER/gamedata/excel/story_review_table.json" baseline-review.json
+          python jsonconvert.py --offline --all -q
+
+      - name: Compare catalog and verify new story files
+        working-directory: converter
+        env:
+          SERVER: ${{ inputs.server || 'zh_CN' }}
+          EVENT_ID: ${{ inputs.event_id }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          server = os.environ['SERVER']
+          event_id = os.environ['EVENT_ID'].strip()
+          raw_server = dict(zh_CN='cn', en_US='en', ja_JP='jp', ko_KR='kr', zh_TW='tw')[server]
+          raw = Path('ArknightsGameData')
+          seed = Path('ArknightsStoryJson')
+          output = seed / server
+          report_dir = Path('validation-result')
+          report_dir.mkdir()
+
+          def read(path):
+              return json.loads(path.read_text(encoding='utf-8'))
+
+          def sha(path):
+              return subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip()
+
+          def entries(catalog):
+              return {
+                  (key, item['storyTxt']): item.get('storyName', '')
+                  for key, event in catalog.items()
+                  if not event_id or key == event_id
+                  for item in (event.get('infoUnlockDatas') or [])
+                  if item.get('storyTxt')
+              }
+
+          catalog = read(output / 'gamedata/excel/story_review_table.json')
+          baseline = entries(read(Path('baseline-review.json')))
+          current = entries(catalog)
+          new = current.keys() - baseline.keys()
+          candidates = current.keys() if event_id else new
+          results = []
+          for key, story in sorted(candidates):
+              raw_file = raw / raw_server / 'gamedata/story' / (story + '.txt')
+              json_file = output / 'gamedata/story' / (story + '.json')
+              has_text = raw_file.is_file()
+              story_json = read(json_file) if json_file.is_file() else None
+              has_body = isinstance(story_json, dict) and bool(story_json.get('storyList'))
+              results.append(dict(event_id=key, story=story, title=current[key],
+                                  new_to_catalog=(key, story) in new,
+                                  raw_text_exists=has_text, generated_body_exists=has_body))
+
+          summary = dict(server=server, requested_event=event_id or None,
+                         raw_commit=sha(raw), baseline_commit=sha(seed),
+                         converter_commit=sha('.'), baseline_entries=len(baseline),
+                         current_entries=len(current), new_entries=len(new),
+                         event_found=event_id in catalog if event_id else None,
+                         new_entries_without_body=sum(not (x['raw_text_exists'] and x['generated_body_exists'])
+                                                      for x in results if x['new_to_catalog']),
+                         stories=results)
+          (report_dir / 'report.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              print(f'### {server}: story conversion check', file=f)
+              print(f'- Raw data commit: `{summary["raw_commit"]}`', file=f)
+              print(f'- Published JSON baseline: `{summary["baseline_commit"]}`', file=f)
+              print(f'- Catalog entries (baseline → converted): {len(baseline)} → {len(current)}', file=f)
+              print(f'- New entries: {len(new)}; new entries without verified body: {summary["new_entries_without_body"]}', file=f)
+              if event_id:
+                  print(f'- Requested event found: {summary["event_found"]}; candidate entries: {len(results)}', file=f)
+              print('- Download `story-validation` for the per-story report.', file=f)
+          if event_id and (not results or not any(x['raw_text_exists'] and x['generated_body_exists'] for x in results)):
+              raise SystemExit('Requested event has no verified story body; see report.json.')
+          if not event_id and new and not any(x['raw_text_exists'] and x['generated_body_exists'] for x in results):
+              raise SystemExit('New catalog entries were found, but none has a verified body; see report.json.')
+          PY
+
+      - name: Upload comparison and generated story JSON
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: story-validation
+          path: |
+            converter/validation-result/report.json
+            converter/ArknightsStoryJson/${{ inputs.server || 'zh_CN' }}/gamedata/excel/story_review_table.json
+            converter/ArknightsStoryJson/${{ inputs.server || 'zh_CN' }}/storyinfo.json
+            converter/ArknightsStoryJson/${{ inputs.server || 'zh_CN' }}/wordcount.json
+            converter/ArknightsStoryJson/${{ inputs.server || 'zh_CN' }}/gamedata/story/**/*.json
+          retention-days: 3
+          if-no-files-found: error
